@@ -1,0 +1,7 @@
+hindsight-client
+fastapi
+uvicorn[standard]
+groq
+sqlalchemy>=2.0,<2.1
+pydantic
+python-dotenv
