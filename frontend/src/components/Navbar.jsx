@@ -3,6 +3,13 @@ import { Brain, Cpu, Database } from 'lucide-react';
 export default function Navbar({ memoryStats, memoryEnabled, onToggleMemory }) {
   const hindsightOk = memoryStats?.hindsight_configured;
   const groqOk = memoryStats?.groq_configured;
+  const geminiOk = memoryStats?.gemini_configured;
+  const llmLabel = groqOk
+    ? `Groq: ${memoryStats?.groq_model || 'openai/gpt-oss-120b'}`
+    : geminiOk
+      ? `Gemini: ${memoryStats?.gemini_model || 'gemini-2.5-flash'}`
+      : 'LLM: Fallback Mode';
+  const llmActive = groqOk || geminiOk;
 
   return (
     <header className="h-16 border-b border-slate-800 bg-slate-900/50 px-6 flex items-center justify-between gap-4">
@@ -22,13 +29,13 @@ export default function Navbar({ memoryStats, memoryEnabled, onToggleMemory }) {
         </span>
         <span
           className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border ${
-            groqOk
+            llmActive
               ? 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30'
               : 'bg-slate-800 text-slate-400 border-slate-700'
           }`}
         >
           <Cpu className="w-3.5 h-3.5" />
-          Groq: {groqOk ? memoryStats?.groq_model || 'openai/gpt-oss-120b' : 'Fallback Mode'}
+          {llmLabel}
         </span>
       </div>
 

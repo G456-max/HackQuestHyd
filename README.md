@@ -30,8 +30,10 @@
 
 ### 1. Configure Environment Variables
 Copy `backend/.env.example` to `backend/.env` and fill in:
-- `GROQ_API_KEY` (model: `openai/gpt-oss-120b`)
 - `HINDSIGHT_API_KEY` (base URL: `https://api.hindsight.ai`, bank: `sentinelguard-demo`)
+- **LLM Key (either one works):**
+  - `GROQ_API_KEY` (default model: `openai/gpt-oss-120b`), **or**
+  - `GEMINI_API_KEY` (Google AI Studio free tier, default model: `gemini-2.5-flash`)
 
 ### 2. Verify Hindsight Connection (Milestone 1)
 ```powershell

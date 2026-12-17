@@ -1,4 +1,4 @@
-"""Async Groq LLM reasoning service with bounded retries, Pydantic validation, and safe fallback."""
+"""Async LLM reasoning service (Groq + Google Gemini free-tier support) with retries and Pydantic validation."""
 
 from __future__ import annotations
 
@@ -7,10 +7,18 @@ import logging
 import re
 from typing import Any, Literal
 
+import httpx
 from groq import AsyncGroq
 from pydantic import BaseModel, Field, ValidationError
 
-from app.core.config import DEFAULT_MODEL, GROQ_API_KEY, GROQ_REASONING_EFFORT
+from app.core.config import (
+    DEFAULT_MODEL,
+    GEMINI_API_KEY,
+    GEMINI_BASE_URL,
+    GEMINI_MODEL,
+    GROQ_API_KEY,
+    GROQ_REASONING_EFFORT,
+)
 from app.core.prompts import DEPLOYMENT_SYSTEM_PROMPT, INCIDENT_SYSTEM_PROMPT
 
 logger = logging.getLogger(__name__)
@@ -51,15 +59,16 @@ def _is_groq_configured() -> bool:
     return bool(GROQ_API_KEY and GROQ_API_KEY != "your_groq_api_key")
 
 
+def _is_gemini_configured() -> bool:
+    return bool(GEMINI_API_KEY and GEMINI_API_KEY != "your_gemini_api_key")
+
+
 async def _call_groq_validated(
     system_prompt: str,
     user_payload: dict[str, Any],
     schema_cls: type[BaseModel],
 ) -> BaseModel | None:
-    """
-    Invoke Groq openai/gpt-oss-120b with bounded retry limit, tool-call guard,
-    JSON parsing, and Pydantic schema validation.
-    """
+    """Invoke Groq openai/gpt-oss-120b with bounded retries, tool-call guard, and Pydantic validation."""
     if not _is_groq_configured():
         return None
 
@@ -79,7 +88,6 @@ async def _call_groq_validated(
                     response_format={"type": "json_object"},
                 )
                 message = completion.choices[0].message
-                # Guard against unexpected/invalid tool-call responses when JSON text is expected
                 if getattr(message, "tool_calls", None):
                     logger.warning("Groq returned unexpected tool_calls on attempt %d", attempt)
                     continue
@@ -98,6 +106,73 @@ async def _call_groq_validated(
         return None
     finally:
         await client.close()
+
+
+async def _call_gemini_validated(
+    system_prompt: str,
+    user_payload: dict[str, Any],
+    schema_cls: type[BaseModel],
+) -> BaseModel | None:
+    """Invoke Google Gemini OpenAI-compatible chat endpoint with bounded retries and Pydantic validation."""
+    if not _is_gemini_configured():
+        return None
+
+    url = f"{GEMINI_BASE_URL.rstrip('/')}/chat/completions"
+    headers = {
+        "Authorization": f"Bearer {GEMINI_API_KEY}",
+        "Content-Type": "application/json",
+    }
+    body = {
+        "model": GEMINI_MODEL,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
+        ],
+        "temperature": 0.2,
+        "max_tokens": 1200,
+        "response_format": {"type": "json_object"},
+    }
+
+    async with httpx.AsyncClient(timeout=LLM_TIMEOUT_SECONDS) as client:
+        for attempt in range(1, MAX_LLM_RETRIES + 1):
+            try:
+                resp = await client.post(url, headers=headers, json=body)
+                resp.raise_for_status()
+                data = resp.json()
+                message = (data.get("choices") or [{}])[0].get("message") or {}
+                if message.get("tool_calls"):
+                    logger.warning("Gemini returned unexpected tool_calls on attempt %d", attempt)
+                    continue
+
+                raw = message.get("content")
+                if not raw:
+                    logger.warning("Gemini returned empty content on attempt %d", attempt)
+                    continue
+
+                parsed = json.loads(raw)
+                return schema_cls.model_validate(parsed)
+            except (json.JSONDecodeError, ValidationError) as exc:
+                logger.warning("Gemini JSON/schema validation failed on attempt %d: %s", attempt, exc)
+            except Exception as exc:
+                logger.warning("Gemini API call failed on attempt %d: %s", attempt, exc)
+    return None
+
+
+async def _call_llm_validated(
+    system_prompt: str,
+    user_payload: dict[str, Any],
+    schema_cls: type[BaseModel],
+) -> tuple[BaseModel | None, str]:
+    """Try Groq first if configured, then Gemini if configured, returning (model, provider_label)."""
+    groq_res = await _call_groq_validated(system_prompt, user_payload, schema_cls)
+    if groq_res is not None:
+        return groq_res, "groq"
+
+    gemini_res = await _call_gemini_validated(system_prompt, user_payload, schema_cls)
+    if gemini_res is not None:
+        return gemini_res, "gemini"
+
+    return None, "rule-fallback"
 
 
 async def explain_deployment_risk(
@@ -124,17 +199,17 @@ async def explain_deployment_risk(
         "recalled_memories": [m.get("text", "") for m in recalled_memories[:6]],
     }
 
-    validated = await _call_groq_validated(DEPLOYMENT_SYSTEM_PROMPT, payload, DeploymentLLMOutput)
+    validated, provider = await _call_llm_validated(DEPLOYMENT_SYSTEM_PROMPT, payload, DeploymentLLMOutput)
     if isinstance(validated, DeploymentLLMOutput):
         return {
             "summary": validated.summary,
             "recommendations": validated.recommendations,
             "what_if_comparison": validated.what_if_comparison.model_dump(),
             "learned_lesson": validated.learned_lesson,
-            "reasoning_source": "groq",
+            "reasoning_source": provider,
         }
 
-    # Deterministic grounded fallback when Groq key is unset, fails, or exhausts retries
+    # Deterministic grounded fallback when no LLM key is configured or calls fail
     evidence = risk_result["historical_evidence"]
     failed_warnings = risk_result["failed_fix_warnings"]
 
@@ -258,7 +333,7 @@ async def explain_incident_investigation(
             matched_records.append(
                 {
                     "incident_id": inc_id or "MEM-RECORD",
-                    "text": mem.get("text", ""),
+                    "text": text,
                     "resolution": inc.get("resolution", "") if inc else "",
                     "outcome": inc.get("outcome", meta.get("outcome", "")) if inc else meta.get("outcome", ""),
                     "failed_attempts": inc.get("failed_attempts", []) if inc else [],
@@ -280,7 +355,7 @@ async def explain_incident_investigation(
         "failed_fix_warnings": failed_fix_warnings,
     }
 
-    validated = await _call_groq_validated(INCIDENT_SYSTEM_PROMPT, payload, IncidentLLMOutput)
+    validated, provider = await _call_llm_validated(INCIDENT_SYSTEM_PROMPT, payload, IncidentLLMOutput)
     if isinstance(validated, IncidentLLMOutput):
         return {
             "summary": validated.summary,
@@ -288,10 +363,10 @@ async def explain_incident_investigation(
             "ranked_actions": [act.model_dump() for act in validated.ranked_actions],
             "failed_fix_warnings": validated.failed_fix_warnings or failed_fix_warnings,
             "evidence_quality": "Strong" if len(matched_records) >= 2 else ("Moderate" if matched_records else "Insufficient"),
-            "reasoning_source": "groq",
+            "reasoning_source": provider,
         }
 
-    # Grounded deterministic fallback when Groq is unavailable, unconfigured, or invalid
+    # Grounded deterministic fallback when no LLM key is configured or calls fail
     if not memory_enabled or not memory_available or not matched_records:
         reason = (
             "Memory is OFF — showing generic baseline diagnostics."

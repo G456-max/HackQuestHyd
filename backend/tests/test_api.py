@@ -7,7 +7,7 @@ import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from fastapi.testclient import TestClient
 
@@ -17,7 +17,7 @@ from app.main import app  # noqa: E402
 from app.models.database import SessionLocal  # noqa: E402
 from app.models.deployment import DeploymentRecord  # noqa: E402
 from app.models.incident import IncidentRecord  # noqa: E402
-from app.services.llm_service import DeploymentLLMOutput, _call_groq_validated  # noqa: E402
+from app.services.llm_service import DeploymentLLMOutput, _call_groq_validated, _call_llm_validated  # noqa: E402
 from app.services.risk_service import evaluate_deployment_risk  # noqa: E402
 
 
@@ -212,6 +212,38 @@ class TestLLMValidationAndRetries(unittest.IsolatedAsyncioTestCase):
 
         self.assertIsNone(result)
         self.assertEqual(mock_create.await_count, 2)
+
+    async def test_gemini_provider_validates_schema_and_sets_source(self):
+        good_payload = {
+            "summary": "Gemini grounded summary.",
+            "recommendations": ["Review Redis max_connections"],
+            "what_if_comparison": {
+                "if_similar_deployed_before": "Matched INC-001",
+                "if_warnings_ignored": "Latency spike",
+                "what_prevented_failure": "Restored pool cap",
+                "without_memory_blindspot": "Missed config history",
+            },
+            "learned_lesson": "Keep max_connections >= 100",
+        }
+        fake_resp = SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {"choices": [{"message": {"content": json.dumps(good_payload)}}]},
+        )
+        fake_client = MagicMock()
+        fake_client.post = AsyncMock(return_value=fake_resp)
+        fake_client.__aenter__ = AsyncMock(return_value=fake_client)
+        fake_client.__aexit__ = AsyncMock(return_value=False)
+
+        with (
+            patch("app.services.llm_service._is_groq_configured", return_value=False),
+            patch("app.services.llm_service._is_gemini_configured", return_value=True),
+            patch("app.services.llm_service.httpx.AsyncClient", return_value=fake_client),
+        ):
+            result, provider = await _call_llm_validated("sys", {"k": "v"}, DeploymentLLMOutput)
+
+        self.assertIsInstance(result, DeploymentLLMOutput)
+        self.assertEqual(provider, "gemini")
+        self.assertEqual(result.summary, "Gemini grounded summary.")
 
 
 class TestFastAPIEndpoints(unittest.TestCase):

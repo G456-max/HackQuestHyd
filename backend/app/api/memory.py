@@ -4,7 +4,14 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.core.config import DEFAULT_MODEL, GROQ_API_KEY, HINDSIGHT_API_KEY, HINDSIGHT_BANK_ID
+from app.core.config import (
+    DEFAULT_MODEL,
+    GEMINI_API_KEY,
+    GEMINI_MODEL,
+    GROQ_API_KEY,
+    HINDSIGHT_API_KEY,
+    HINDSIGHT_BANK_ID,
+)
 from app.models.database import get_db
 from app.models.incident import IncidentRecord
 from app.seed.generate_data import seed_hindsight_verified_incidents
@@ -53,11 +60,18 @@ def memory_stats(db: Session = Depends(get_db)):
         .all()
     )
 
+    groq_ok = bool(GROQ_API_KEY and GROQ_API_KEY != "your_groq_api_key")
+    gemini_ok = bool(GEMINI_API_KEY and GEMINI_API_KEY != "your_gemini_api_key")
+    active_provider = "groq" if groq_ok else ("gemini" if gemini_ok else "rule-fallback")
+
     return {
         "bank_id": HINDSIGHT_BANK_ID,
         "hindsight_configured": bool(HINDSIGHT_API_KEY and HINDSIGHT_API_KEY != "your_hindsight_api_key"),
-        "groq_configured": bool(GROQ_API_KEY and GROQ_API_KEY != "your_groq_api_key"),
+        "groq_configured": groq_ok,
         "groq_model": DEFAULT_MODEL,
+        "gemini_configured": gemini_ok,
+        "gemini_model": GEMINI_MODEL,
+        "active_llm_provider": active_provider,
         "total_incidents": total_incidents,
         "verified_incidents": verified_incidents,
         "retained_in_hindsight": retained_count,
