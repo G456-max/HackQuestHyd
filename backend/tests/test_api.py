@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
@@ -12,6 +14,10 @@ from fastapi.testclient import TestClient
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.main import app  # noqa: E402
+from app.models.database import SessionLocal  # noqa: E402
+from app.models.deployment import DeploymentRecord  # noqa: E402
+from app.models.incident import IncidentRecord  # noqa: E402
+from app.services.llm_service import DeploymentLLMOutput, _call_groq_validated  # noqa: E402
 from app.services.risk_service import evaluate_deployment_risk  # noqa: E402
 
 
@@ -108,6 +114,27 @@ class TestRiskScoring(unittest.TestCase):
         self.assertTrue(res["memory_replay"]["available"])
         self.assertEqual(res["memory_replay"]["matched_incident_id"], "INC-001")
 
+    def test_regex_recovers_incident_id_when_metadata_empty(self):
+        recalled = [
+            {
+                "document_id": None,
+                "text": "Incident ID: INC-001 on payment-service failed with Redis PoolExhaustedError",
+                "metadata": {},
+            }
+        ]
+        res = evaluate_deployment_risk(
+            service="payment-service",
+            version="payment-v2.5",
+            changes=["Redis pool tuning"],
+            recalled_memories=recalled,
+            sqlite_incidents=SAMPLE_INCIDENTS,
+            sqlite_deployments=SAMPLE_DEPLOYMENTS,
+            memory_enabled=True,
+        )
+        self.assertEqual(len(res["historical_evidence"]), 1)
+        self.assertEqual(res["historical_evidence"][0]["incident_id"], "INC-001")
+        self.assertIn("Restarted pods without changing pool limit", res["failed_fix_warnings"])
+
     def test_unrelated_memory_is_filtered_out(self):
         unrelated_recall = [
             {
@@ -128,6 +155,63 @@ class TestRiskScoring(unittest.TestCase):
         self.assertEqual(res["risk_score"], 25)
         self.assertEqual(res["historical_evidence"], [])
         self.assertEqual(res["evidence_quality"], "Insufficient")
+
+
+class TestLLMValidationAndRetries(unittest.IsolatedAsyncioTestCase):
+    async def test_llm_retries_invalid_json_and_validates_schema(self):
+        bad_msg = SimpleNamespace(content="{not valid json", tool_calls=None)
+        good_payload = {
+            "summary": "Verified risk match found.",
+            "recommendations": ["Check Redis max_connections"],
+            "what_if_comparison": {
+                "if_similar_deployed_before": "Triggered INC-001",
+                "if_warnings_ignored": "Outage occurred",
+                "what_prevented_failure": "Restored pool cap",
+                "without_memory_blindspot": "Missed pool regression",
+            },
+            "learned_lesson": "Keep max_connections >= 100",
+        }
+        good_msg = SimpleNamespace(content=json.dumps(good_payload), tool_calls=None)
+
+        mock_create = AsyncMock(
+            side_effect=[
+                SimpleNamespace(choices=[SimpleNamespace(message=bad_msg)]),
+                SimpleNamespace(choices=[SimpleNamespace(message=good_msg)]),
+            ]
+        )
+        mock_client = SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=mock_create)),
+            close=AsyncMock(),
+        )
+
+        with (
+            patch("app.services.llm_service._is_groq_configured", return_value=True),
+            patch("app.services.llm_service.AsyncGroq", return_value=mock_client),
+        ):
+            result = await _call_groq_validated("sys", {"k": "v"}, DeploymentLLMOutput)
+
+        self.assertIsInstance(result, DeploymentLLMOutput)
+        self.assertEqual(mock_create.await_count, 2)
+        self.assertEqual(result.summary, "Verified risk match found.")
+
+    async def test_llm_rejects_unexpected_tool_calls_and_falls_back(self):
+        tool_msg = SimpleNamespace(content=None, tool_calls=[{"id": "call_1"}])
+        mock_create = AsyncMock(
+            return_value=SimpleNamespace(choices=[SimpleNamespace(message=tool_msg)])
+        )
+        mock_client = SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=mock_create)),
+            close=AsyncMock(),
+        )
+
+        with (
+            patch("app.services.llm_service._is_groq_configured", return_value=True),
+            patch("app.services.llm_service.AsyncGroq", return_value=mock_client),
+        ):
+            result = await _call_groq_validated("sys", {"k": "v"}, DeploymentLLMOutput)
+
+        self.assertIsNone(result)
+        self.assertEqual(mock_create.await_count, 2)
 
 
 class TestFastAPIEndpoints(unittest.TestCase):
@@ -186,6 +270,108 @@ class TestFastAPIEndpoints(unittest.TestCase):
         self.assertEqual(body["memory_on"]["memories_used_count"], 1)
         self.assertTrue(body["memory_on"]["memory_replay"]["available"])
 
+    def test_multi_interaction_learning_curve(self):
+        # 1. Before lesson: novel deployment has no matching history -> baseline 25
+        empty_recall = {"ok": True, "memory_available": True, "count": 0, "results": [], "error": None}
+        with patch("app.services.deployment_service.memory_service.recall_memories", new=AsyncMock(return_value=empty_recall)):
+            before_resp = self.client.post(
+                "/api/deployments/analyze",
+                json={
+                    "service": "order-service",
+                    "version": "order-v9.1",
+                    "changes": ["Enable experimental zstd batch compression"],
+                    "memory_enabled": True,
+                    "save_record": False,
+                },
+            )
+        self.assertEqual(before_resp.status_code, 200)
+        self.assertEqual(before_resp.json()["risk_score"], 25)
+        self.assertEqual(before_resp.json()["evidence_quality"], "Insufficient")
+
+        # 2. Simulate incident and confirm verified resolution -> aretain()
+        retained_store = []
+
+        async def fake_retain(incident):
+            retained_store.append(incident)
+            return {"ok": True, "memory_available": True, "bank_id": "sentinelguard-demo", "items_count": 1, "error": None}
+
+        with patch("app.services.incident_service.memory_service.recall_memories", new=AsyncMock(return_value=empty_recall)):
+            sim_resp = self.client.post(
+                "/api/incidents/simulate",
+                json={
+                    "service": "order-service",
+                    "severity": "high",
+                    "symptom": "Worker crash after enabling zstd batch compression",
+                    "deployment": "order-v9.1",
+                    "memory_enabled": True,
+                },
+            )
+        self.assertEqual(sim_resp.status_code, 200)
+        inc_id = sim_resp.json()["incident_id"]
+
+        with patch("app.services.incident_service.memory_service.retain_incident", side_effect=fake_retain):
+            res_resp = self.client.post(
+                f"/api/incidents/{inc_id}/resolve",
+                json={
+                    "root_cause": "Experimental zstd batch compression exceeded worker memory cap",
+                    "resolution": "Disable zstd batch compression and cap payload chunking",
+                    "outcome": "success",
+                    "verification": "Order worker RSS stabilized at 380MB",
+                    "verified": True,
+                    "failed_attempts": ["Doubled pod CPU request without disabling zstd"],
+                },
+            )
+        self.assertEqual(res_resp.status_code, 200)
+        self.assertTrue(res_resp.json()["retained_in_memory"])
+        self.assertEqual(len(retained_store), 1)
+
+        # 3. After lesson: re-analyze similar deployment -> recalls newly retained incident
+        learned_recall = {
+            "ok": True,
+            "memory_available": True,
+            "count": 1,
+            "results": [
+                {
+                    "id": "mem-learned",
+                    "type": "world",
+                    "text": (
+                        f"Incident ID: {inc_id}\nService: order-service\n"
+                        "Symptom: Worker crash after enabling zstd batch compression\n"
+                        "Root Cause: Experimental zstd batch compression exceeded worker memory cap"
+                    ),
+                    "document_id": inc_id,
+                    "metadata": {"incident_id": inc_id, "service": "order-service", "outcome": "success"},
+                    "tags": ["order-service"],
+                }
+            ],
+            "error": None,
+        }
+        with patch("app.services.deployment_service.memory_service.recall_memories", new=AsyncMock(return_value=learned_recall)):
+            after_resp = self.client.post(
+                "/api/deployments/analyze",
+                json={
+                    "service": "order-service",
+                    "version": "order-v9.2",
+                    "changes": ["Enable experimental zstd batch compression"],
+                    "memory_enabled": True,
+                    "save_record": False,
+                },
+            )
+        self.assertEqual(after_resp.status_code, 200)
+        after_data = after_resp.json()
+        self.assertGreater(after_data["risk_score"], before_resp.json()["risk_score"])
+        self.assertEqual(after_data["historical_evidence"][0]["incident_id"], inc_id)
+        self.assertTrue(after_data["memory_replay"]["available"])
+
+        # Clean up synthetic test incident from SQLite
+        db = SessionLocal()
+        try:
+            db.query(IncidentRecord).filter_by(incident_id=inc_id).delete()
+            db.query(DeploymentRecord).filter_by(version="order-v9.1").delete()
+            db.commit()
+        finally:
+            db.close()
+
     def test_simulate_and_resolve_incident_lifecycle(self):
         mocked_empty_recall = {"ok": False, "memory_available": False, "count": 0, "results": [], "error": "Offline test"}
         mocked_retain = {"ok": True, "memory_available": True, "bank_id": "sentinelguard-demo", "items_count": 1, "error": None}
@@ -224,10 +410,6 @@ class TestFastAPIEndpoints(unittest.TestCase):
         self.assertEqual(res_data["status"], "resolved")
         self.assertTrue(res_data["verified"])
         self.assertTrue(res_data["retained_in_memory"])
-
-        # Clean up test incident from demo SQLite DB
-        from app.models.database import SessionLocal
-        from app.models.incident import IncidentRecord
 
         db = SessionLocal()
         try:

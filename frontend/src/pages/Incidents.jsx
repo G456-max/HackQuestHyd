@@ -13,13 +13,14 @@ export default function Incidents({ memoryEnabled, onUpdateInspector }) {
     'Payment API latency spiked to 4.1s with Redis PoolExhaustedError'
   );
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
   const [triageResult, setTriageResult] = useState(null);
   const [filter, setFilter] = useState('all');
 
   const loadIncidents = () => {
     fetchIncidents()
       .then(setIncidents)
-      .catch(() => {});
+      .catch((err) => setError(err?.message || 'Failed to load incidents'));
   };
 
   useEffect(() => {
@@ -29,6 +30,7 @@ export default function Incidents({ memoryEnabled, onUpdateInspector }) {
   const handleSimulate = async (e) => {
     e.preventDefault();
     setLoading(true);
+    setError('');
     try {
       const res = await simulateIncident({
         service,
@@ -49,6 +51,8 @@ export default function Incidents({ memoryEnabled, onUpdateInspector }) {
         reasoningSource: res.reasoning_source,
       });
       loadIncidents();
+    } catch (err) {
+      setError(err?.response?.data?.detail || err?.message || 'Incident simulation failed');
     } finally {
       setLoading(false);
     }
@@ -132,6 +136,7 @@ export default function Incidents({ memoryEnabled, onUpdateInspector }) {
         >
           {loading ? 'Investigating...' : `Simulate & Investigate (Memory ${memoryEnabled ? 'ON' : 'OFF'})`}
         </button>
+        {error && <div className="text-xs text-rose-400">{error}</div>}
       </form>
 
       {/* Immediate Triage Output */}

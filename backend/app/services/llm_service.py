@@ -1,48 +1,100 @@
-"""Async Groq LLM reasoning service for SentinelGuard AI."""
+"""Async Groq LLM reasoning service with bounded retries, Pydantic validation, and safe fallback."""
 
 from __future__ import annotations
 
 import json
 import logging
-from typing import Any
+import re
+from typing import Any, Literal
 
 from groq import AsyncGroq
+from pydantic import BaseModel, Field, ValidationError
 
 from app.core.config import DEFAULT_MODEL, GROQ_API_KEY, GROQ_REASONING_EFFORT
 from app.core.prompts import DEPLOYMENT_SYSTEM_PROMPT, INCIDENT_SYSTEM_PROMPT
 
 logger = logging.getLogger(__name__)
 
+MAX_LLM_RETRIES = 2
+LLM_TIMEOUT_SECONDS = 30.0
+
+
+class WhatIfSchema(BaseModel):
+    if_similar_deployed_before: str = ""
+    if_warnings_ignored: str = ""
+    what_prevented_failure: str = ""
+    without_memory_blindspot: str = ""
+
+
+class DeploymentLLMOutput(BaseModel):
+    summary: str = Field(..., min_length=1)
+    recommendations: list[str] = Field(default_factory=list)
+    what_if_comparison: WhatIfSchema = Field(default_factory=WhatIfSchema)
+    learned_lesson: str = ""
+
+
+class RankedActionSchema(BaseModel):
+    action: str = Field(..., min_length=1)
+    status: Literal["verified_fix", "avoid_failed_fix", "hypothesis_step"] = "hypothesis_step"
+    evidence_ref: str = ""
+    rationale: str = ""
+
+
+class IncidentLLMOutput(BaseModel):
+    summary: str = Field(..., min_length=1)
+    possible_root_causes: list[str] = Field(default_factory=list)
+    ranked_actions: list[RankedActionSchema] = Field(default_factory=list)
+    failed_fix_warnings: list[str] = Field(default_factory=list)
+
 
 def _is_groq_configured() -> bool:
     return bool(GROQ_API_KEY and GROQ_API_KEY != "your_groq_api_key")
 
 
-async def _call_groq_json(system_prompt: str, user_payload: dict[str, Any]) -> dict[str, Any] | None:
-    """Invoke Groq openai/gpt-oss-120b with JSON output, returning None on failure or unconfigured key."""
+async def _call_groq_validated(
+    system_prompt: str,
+    user_payload: dict[str, Any],
+    schema_cls: type[BaseModel],
+) -> BaseModel | None:
+    """
+    Invoke Groq openai/gpt-oss-120b with bounded retry limit, tool-call guard,
+    JSON parsing, and Pydantic schema validation.
+    """
     if not _is_groq_configured():
         return None
 
-    client = AsyncGroq(api_key=GROQ_API_KEY, timeout=30.0)
+    client = AsyncGroq(api_key=GROQ_API_KEY, timeout=LLM_TIMEOUT_SECONDS)
     try:
-        completion = await client.chat.completions.create(
-            model=DEFAULT_MODEL,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
-            ],
-            reasoning_effort=GROQ_REASONING_EFFORT,
-            temperature=0.2,
-            max_completion_tokens=1200,
-            response_format={"type": "json_object"},
-        )
-        raw = completion.choices[0].message.content or "{}"
-        parsed = json.loads(raw)
-        if isinstance(parsed, dict):
-            return parsed
-        return None
-    except Exception as exc:
-        logger.warning("Groq completion failed: %s", exc)
+        for attempt in range(1, MAX_LLM_RETRIES + 1):
+            try:
+                completion = await client.chat.completions.create(
+                    model=DEFAULT_MODEL,
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
+                    ],
+                    reasoning_effort=GROQ_REASONING_EFFORT,
+                    temperature=0.2,
+                    max_completion_tokens=1200,
+                    response_format={"type": "json_object"},
+                )
+                message = completion.choices[0].message
+                # Guard against unexpected/invalid tool-call responses when JSON text is expected
+                if getattr(message, "tool_calls", None):
+                    logger.warning("Groq returned unexpected tool_calls on attempt %d", attempt)
+                    continue
+
+                raw = message.content
+                if not raw:
+                    logger.warning("Groq returned empty content on attempt %d", attempt)
+                    continue
+
+                parsed = json.loads(raw)
+                return schema_cls.model_validate(parsed)
+            except (json.JSONDecodeError, ValidationError) as exc:
+                logger.warning("Groq JSON/schema validation failed on attempt %d: %s", attempt, exc)
+            except Exception as exc:
+                logger.warning("Groq API call failed on attempt %d: %s", attempt, exc)
         return None
     finally:
         await client.close()
@@ -72,19 +124,17 @@ async def explain_deployment_risk(
         "recalled_memories": [m.get("text", "") for m in recalled_memories[:6]],
     }
 
-    ai_json = await _call_groq_json(DEPLOYMENT_SYSTEM_PROMPT, payload)
-    if ai_json:
+    validated = await _call_groq_validated(DEPLOYMENT_SYSTEM_PROMPT, payload, DeploymentLLMOutput)
+    if isinstance(validated, DeploymentLLMOutput):
         return {
-            "summary": str(ai_json.get("summary", "")),
-            "recommendations": [str(r) for r in (ai_json.get("recommendations") or [])],
-            "what_if_comparison": {
-                str(k): str(v) for k, v in (ai_json.get("what_if_comparison") or {}).items()
-            },
-            "learned_lesson": str(ai_json.get("learned_lesson", "")),
+            "summary": validated.summary,
+            "recommendations": validated.recommendations,
+            "what_if_comparison": validated.what_if_comparison.model_dump(),
+            "learned_lesson": validated.learned_lesson,
             "reasoning_source": "groq",
         }
 
-    # Deterministic grounded fallback when Groq key is unset or unavailable
+    # Deterministic grounded fallback when Groq key is unset, fails, or exhausts retries
     evidence = risk_result["historical_evidence"]
     failed_warnings = risk_result["failed_fix_warnings"]
 
@@ -196,7 +246,12 @@ async def explain_incident_investigation(
     if memory_enabled and recalled_memories:
         for mem in recalled_memories:
             meta = mem.get("metadata") or {}
+            text = mem.get("text", "")
             inc_id = str(meta.get("incident_id") or mem.get("document_id") or "")
+            if not inc_id:
+                match = re.search(r"\bINC-[A-Z0-9-]+\b", text)
+                if match:
+                    inc_id = match.group(0)
             inc = inc_by_id.get(inc_id)
             if inc and not inc.get("verified", True):
                 continue
@@ -225,29 +280,18 @@ async def explain_incident_investigation(
         "failed_fix_warnings": failed_fix_warnings,
     }
 
-    ai_json = await _call_groq_json(INCIDENT_SYSTEM_PROMPT, payload)
-    if ai_json:
-        ranked_actions = []
-        for act in ai_json.get("ranked_actions") or []:
-            if isinstance(act, dict):
-                ranked_actions.append(
-                    {
-                        "action": str(act.get("action", "")),
-                        "status": str(act.get("status", "hypothesis_step")),
-                        "evidence_ref": str(act.get("evidence_ref", "")),
-                        "rationale": str(act.get("rationale", "")),
-                    }
-                )
+    validated = await _call_groq_validated(INCIDENT_SYSTEM_PROMPT, payload, IncidentLLMOutput)
+    if isinstance(validated, IncidentLLMOutput):
         return {
-            "summary": str(ai_json.get("summary", "")),
-            "possible_root_causes": [str(c) for c in (ai_json.get("possible_root_causes") or [])],
-            "ranked_actions": ranked_actions,
-            "failed_fix_warnings": [str(w) for w in (ai_json.get("failed_fix_warnings") or failed_fix_warnings)],
+            "summary": validated.summary,
+            "possible_root_causes": validated.possible_root_causes,
+            "ranked_actions": [act.model_dump() for act in validated.ranked_actions],
+            "failed_fix_warnings": validated.failed_fix_warnings or failed_fix_warnings,
             "evidence_quality": "Strong" if len(matched_records) >= 2 else ("Moderate" if matched_records else "Insufficient"),
             "reasoning_source": "groq",
         }
 
-    # Grounded deterministic fallback when Groq is unavailable or unconfigured
+    # Grounded deterministic fallback when Groq is unavailable, unconfigured, or invalid
     if not memory_enabled or not memory_available or not matched_records:
         reason = (
             "Memory is OFF — showing generic baseline diagnostics."

@@ -82,6 +82,10 @@ def evaluate_deployment_risk(
         text = mem.get("text", "")
         meta = mem.get("metadata") or {}
         inc_id = str(meta.get("incident_id") or mem.get("document_id") or "")
+        if not inc_id:
+            match = re.search(r"\bINC-[A-Z0-9-]+\b", text)
+            if match:
+                inc_id = match.group(0)
         mem_tokens = _tokenize(text)
         overlap = query_tokens & mem_tokens
         same_service = service.lower() in text.lower() or meta.get("service") == service

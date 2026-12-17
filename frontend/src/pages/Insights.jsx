@@ -43,6 +43,11 @@ export default function Insights({ onUpdateInspector, onRefreshStats }) {
         failedFixWarnings: [],
         reasoningSource: 'hindsight-arecall',
       });
+    } catch (err) {
+      setRecallResult({
+        memory_available: false,
+        error: err?.response?.data?.detail || err?.message || 'Recall request failed',
+      });
     } finally {
       setLoadingRecall(false);
     }
@@ -53,6 +58,11 @@ export default function Insights({ onUpdateInspector, onRefreshStats }) {
     try {
       const res = await reflectPatterns();
       setReflectResult(res);
+    } catch (err) {
+      setReflectResult({
+        memory_available: false,
+        error: err?.response?.data?.detail || err?.message || 'Reflect request failed',
+      });
     } finally {
       setLoadingReflect(false);
     }
@@ -70,6 +80,8 @@ export default function Insights({ onUpdateInspector, onRefreshStats }) {
       }
       loadStats();
       onRefreshStats?.();
+    } catch (err) {
+      setSeedStatus(`Seed failed: ${err?.response?.data?.detail || err?.message || 'request error'}`);
     } finally {
       setLoadingSeed(false);
     }

@@ -13,6 +13,7 @@ export default function IncidentDetail({ onSavedToast }) {
   const [failedText, setFailedText] = useState('');
   const [saving, setSaving] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
+  const [error, setError] = useState('');
 
   const load = () => {
     fetchIncidentDetail(id)
@@ -24,7 +25,7 @@ export default function IncidentDetail({ onSavedToast }) {
         setOutcome(data.outcome === 'failed_fix' ? 'failed_fix' : 'success');
         setFailedText((data.failed_attempts || []).join('\n'));
       })
-      .catch(() => {});
+      .catch((err) => setError(err?.response?.data?.detail || err?.message || 'Failed to load incident'));
   };
 
   useEffect(() => {
@@ -35,6 +36,7 @@ export default function IncidentDetail({ onSavedToast }) {
     e.preventDefault();
     setSaving(true);
     setStatusMessage('');
+    setError('');
     try {
       const failedAttempts = failedText
         .split('\n')
@@ -59,6 +61,8 @@ export default function IncidentDetail({ onSavedToast }) {
         );
       }
       load();
+    } catch (err) {
+      setError(err?.response?.data?.detail || err?.message || 'Failed to save resolution');
     } finally {
       setSaving(false);
     }
@@ -186,6 +190,7 @@ export default function IncidentDetail({ onSavedToast }) {
         </button>
 
         {statusMessage && <div className="text-xs text-emerald-300">{statusMessage}</div>}
+        {error && <div className="text-xs text-rose-400">{error}</div>}
       </form>
     </div>
   );
