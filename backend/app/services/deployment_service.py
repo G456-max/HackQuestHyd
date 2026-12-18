@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.models.deployment import DeploymentRecord
 from app.models.incident import IncidentRecord
-from app.schemas.deployment_schema import DeploymentAnalyzeRequest
+from app.schemas.deployment_schema import DeploymentAnalyzeRequest, DeploymentOutcomeRequest
 from app.services.llm_service import explain_deployment_risk
 from app.services.memory_service import memory_service
 from app.services.risk_service import evaluate_deployment_risk
@@ -167,3 +167,21 @@ async def compare_memory_toggle(db: Session, req: DeploymentAnalyzeRequest) -> d
         "memory_off": memory_off,
         "memory_on": memory_on,
     }
+
+
+def update_deployment_outcome(
+    db: Session,
+    deployment_id: str,
+    req: DeploymentOutcomeRequest,
+) -> DeploymentRecord | None:
+    """Record the human-verified post-deployment outcome (clean, rolled_back, or incident_triggered)."""
+    record = db.query(DeploymentRecord).filter_by(deployment_id=deployment_id).first()
+    if record is None:
+        return None
+
+    record.outcome = req.outcome
+    if req.linked_incident_id is not None:
+        record.linked_incident_id = req.linked_incident_id
+    db.commit()
+    db.refresh(record)
+    return record

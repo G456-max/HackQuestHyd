@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { Columns2, Play, Rocket } from 'lucide-react';
+import { CheckCircle2, Columns2, Play, Rocket, RotateCcw, Sparkles } from 'lucide-react';
 import MemoryReplayTimeline from '../components/MemoryReplayTimeline';
 import RiskCard from '../components/RiskCard';
 import {
   analyzeDeployment,
   compareMemoryToggle,
   fetchDeployments,
+  updateDeploymentOutcome,
 } from '../services/api';
 
 const PRESETS = [
@@ -35,6 +36,7 @@ export default function Deployments({ memoryEnabled, onUpdateInspector }) {
   const [changesText, setChangesText] = useState('Redis max_connections pool configuration');
   const [loading, setLoading] = useState(false);
   const [singleResult, setSingleResult] = useState(null);
+  const [recordedOutcome, setRecordedOutcome] = useState('');
   const [comparison, setComparison] = useState(null);
   const [history, setHistory] = useState([]);
   const [error, setError] = useState('');
@@ -60,6 +62,7 @@ export default function Deployments({ memoryEnabled, onUpdateInspector }) {
     setLoading(true);
     setError('');
     setComparison(null);
+    setRecordedOutcome('');
     try {
       const res = await analyzeDeployment({
         service,
@@ -91,6 +94,7 @@ export default function Deployments({ memoryEnabled, onUpdateInspector }) {
     setLoading(true);
     setError('');
     setSingleResult(null);
+    setRecordedOutcome('');
     try {
       const res = await compareMemoryToggle({
         service,
@@ -115,6 +119,19 @@ export default function Deployments({ memoryEnabled, onUpdateInspector }) {
       setError(err?.response?.data?.detail || err?.message || 'Comparison failed');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleRecordOutcome = async (deploymentId, outcome) => {
+    setError('');
+    try {
+      await updateDeploymentOutcome(deploymentId, { outcome });
+      if (singleResult?.deployment_id === deploymentId) {
+        setRecordedOutcome(outcome);
+      }
+      loadHistory();
+    } catch (err) {
+      setError(err?.response?.data?.detail || err?.message || 'Failed to record deployment outcome');
     }
   };
 
@@ -209,6 +226,36 @@ export default function Deployments({ memoryEnabled, onUpdateInspector }) {
       {/* Single Result + Memory Replay */}
       {singleResult && (
         <div className="space-y-4">
+          <div className="rounded-xl border border-slate-800 bg-slate-900/70 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs text-slate-300">
+              <span className="font-semibold text-white">Human Approval Gate:</span>{' '}
+              {recordedOutcome ? (
+                <span className="text-emerald-300 font-semibold">
+                  Outcome recorded as &quot;{recordedOutcome}&quot;
+                </span>
+              ) : (
+                'Record post-deployment outcome to close the learning loop.'
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleRecordOutcome(singleResult.deployment_id, 'clean')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-xs font-semibold cursor-pointer"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                Approve (Clean)
+              </button>
+              <button
+                type="button"
+                onClick={() => handleRecordOutcome(singleResult.deployment_id, 'rolled_back')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 text-xs font-semibold cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Mark Rolled Back
+              </button>
+            </div>
+          </div>
           <RiskCard result={singleResult} label={`Assessment (Memory ${singleResult.memory_enabled ? 'ON' : 'OFF'})`} />
           <MemoryReplayTimeline replay={singleResult.memory_replay} />
         </div>
@@ -217,6 +264,39 @@ export default function Deployments({ memoryEnabled, onUpdateInspector }) {
       {/* Side-by-Side Memory OFF vs ON */}
       {comparison && (
         <div className="space-y-4">
+          {(() => {
+            const off = comparison.memory_off;
+            const on = comparison.memory_on;
+            const delta = on.risk_score - off.risk_score;
+            const deltaSign = delta > 0 ? `+${delta}` : `${delta}`;
+            return (
+              <div className="rounded-xl border border-cyan-500/40 bg-cyan-950/20 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-xs font-semibold text-cyan-200">
+                  <Sparkles className="w-4 h-4 text-cyan-400" />
+                  Hindsight Memory Impact Delta
+                </div>
+                <div className="flex flex-wrap items-center gap-3 text-xs">
+                  <span className="px-2.5 py-1 rounded-md bg-slate-900 border border-slate-700 text-slate-200">
+                    Risk Score: <span className="font-mono text-slate-400">{off.risk_score}</span> →{' '}
+                    <span className="font-mono font-bold text-cyan-300">{on.risk_score}</span>{' '}
+                    <span className={delta > 0 ? 'text-amber-300 font-semibold' : 'text-emerald-300 font-semibold'}>
+                      ({deltaSign})
+                    </span>
+                  </span>
+                  <span className="px-2.5 py-1 rounded-md bg-slate-900 border border-slate-700 text-slate-200">
+                    Evidence: <span className="text-slate-400">{off.evidence_quality}</span> →{' '}
+                    <span className="font-semibold text-cyan-300">{on.evidence_quality}</span>
+                  </span>
+                  <span className="px-2.5 py-1 rounded-md bg-slate-900 border border-slate-700 text-slate-200">
+                    Failed Fixes Flagged:{' '}
+                    <span className="font-semibold text-amber-300">
+                      {(on.failed_fix_warnings || []).length}
+                    </span>
+                  </span>
+                </div>
+              </div>
+            );
+          })()}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <RiskCard result={comparison.memory_off} label="Memory OFF — Generic Baseline" />
             <RiskCard result={comparison.memory_on} label="Memory ON — Hindsight Grounded" />
@@ -253,7 +333,29 @@ export default function Deployments({ memoryEnabled, onUpdateInspector }) {
                   <td className="py-2.5 pr-3 font-semibold">
                     {dep.risk_level} ({dep.risk_score})
                   </td>
-                  <td className="py-2.5">{dep.outcome}</td>
+                  <td className="py-2.5">
+                    {dep.outcome === 'pending' ? (
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-amber-300 mr-1">pending</span>
+                        <button
+                          type="button"
+                          onClick={() => handleRecordOutcome(dep.deployment_id, 'clean')}
+                          className="px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-[11px] cursor-pointer"
+                        >
+                          Clean
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRecordOutcome(dep.deployment_id, 'rolled_back')}
+                          className="px-2 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-[11px] cursor-pointer"
+                        >
+                          Rollback
+                        </button>
+                      </div>
+                    ) : (
+                      dep.outcome
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>

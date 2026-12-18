@@ -8,6 +8,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app.models.deployment import DeploymentRecord
 from app.models.incident import IncidentRecord
 from app.schemas.incident_schema import IncidentResolveRequest, IncidentSimulateRequest
 from app.services.llm_service import explain_incident_investigation
@@ -81,6 +82,18 @@ async def simulate_and_investigate_incident(
         is_simulated=True,
     )
     db.add(db_incident)
+    if req.deployment:
+        matching_deps = (
+            db.query(DeploymentRecord)
+            .filter(
+                DeploymentRecord.service == req.service,
+                DeploymentRecord.version == req.deployment,
+            )
+            .all()
+        )
+        for dep in matching_deps:
+            dep.linked_incident_id = incident_id
+            dep.outcome = "incident_triggered"
     db.commit()
 
     return {

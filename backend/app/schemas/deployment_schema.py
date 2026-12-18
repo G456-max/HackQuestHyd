@@ -1,7 +1,7 @@
 """Pydantic schemas for deployment risk analysis, replay, and history."""
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 
@@ -55,8 +55,13 @@ class DeploymentAnalyzeResponse(BaseModel):
     requires_human_approval: bool = True
     memories_retrieved: list[dict[str, Any]] = Field(default_factory=list)
     memories_used_count: int = 0
-    reasoning_source: str = "groq"  # groq | rule-fallback
+    reasoning_source: str = "groq"  # groq | groq-fast | gemini | rule-fallback
     is_simulated: bool = True
+
+
+class DeploymentOutcomeRequest(BaseModel):
+    outcome: Literal["clean", "rolled_back", "incident_triggered"]
+    linked_incident_id: str | None = None
 
 
 class DeploymentOut(BaseModel):

@@ -97,6 +97,10 @@ def evaluate_deployment_risk(
         inc_record = inc_by_id.get(inc_id)
         is_verified = True
         outcome = str(meta.get("outcome", "")).lower()
+        if not outcome and text:
+            outcome_match = re.search(r"Outcome:\s*(success|failed_fix|unverified)", text, re.IGNORECASE)
+            if outcome_match:
+                outcome = outcome_match.group(1).lower()
         if inc_record is not None:
             is_verified = bool(inc_record.get("verified", True))
             outcome = str(inc_record.get("outcome", outcome)).lower()
@@ -209,6 +213,8 @@ def build_memory_replay(
     symptom = matched_inc.get("symptom", "Production incident occurred") if matched_inc else "Production outage recorded"
     resolution = matched_inc.get("resolution", "Verified remediation applied") if matched_inc else "Verified fix retained"
 
+    failed_attempts = matched_inc.get("failed_attempts") or [] if matched_inc else []
+
     previous_timeline = [
         {
             "step": "Configuration Changed",
@@ -225,12 +231,22 @@ def build_memory_replay(
             "status": "warning",
             "detail": matched_inc.get("root_cause", "Root cause identified during incident response") if matched_inc else "Root cause traced to config change",
         },
+    ]
+    if failed_attempts:
+        previous_timeline.append(
+            {
+                "step": "Failed Fix Attempted",
+                "status": "failed",
+                "detail": f"Did not resolve: {failed_attempts[0]}",
+            }
+        )
+    previous_timeline.append(
         {
             "step": "Resolution Confirmed",
             "status": "resolved",
             "detail": resolution,
-        },
-    ]
+        }
+    )
 
     current_timeline = [
         {

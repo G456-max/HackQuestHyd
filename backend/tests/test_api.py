@@ -450,6 +450,84 @@ class TestFastAPIEndpoints(unittest.TestCase):
         finally:
             db.close()
 
+    def test_outcome_regex_fallback_and_replay_failed_fix_step(self):
+        recalled = [
+            {
+                "document_id": None,
+                "text": (
+                    "Incident ID: INC-REMOTE-1\n"
+                    "Service: billing-service\n"
+                    "Symptom: Webhook timeout\n"
+                    "Outcome: success"
+                ),
+                "metadata": {},
+            }
+        ]
+        res = evaluate_deployment_risk(
+            service="billing-service",
+            version="billing-v1.1",
+            changes=["Webhook timeout configuration"],
+            recalled_memories=recalled,
+            sqlite_incidents=SAMPLE_INCIDENTS,
+            sqlite_deployments=SAMPLE_DEPLOYMENTS,
+            memory_enabled=True,
+        )
+        self.assertEqual(len(res["historical_evidence"]), 1)
+        self.assertEqual(res["historical_evidence"][0]["incident_id"], "INC-REMOTE-1")
+
+        replay_res = evaluate_deployment_risk(
+            service="payment-service",
+            version="payment-v2.9",
+            changes=["Redis pool tuning"],
+            recalled_memories=[
+                {
+                    "document_id": "INC-001",
+                    "text": "Service: payment-service\nSymptom: Redis PoolExhaustedError",
+                    "metadata": {"incident_id": "INC-001", "service": "payment-service", "outcome": "success"},
+                }
+            ],
+            sqlite_incidents=SAMPLE_INCIDENTS,
+            sqlite_deployments=SAMPLE_DEPLOYMENTS,
+            memory_enabled=True,
+        )
+        steps = [s["step"] for s in replay_res["memory_replay"]["previous_timeline"]]
+        self.assertIn("Failed Fix Attempted", steps)
+
+    def test_deployment_outcome_and_dynamic_dashboard_service(self):
+        mocked_empty_recall = {"ok": False, "memory_available": False, "count": 0, "results": [], "error": "Offline test"}
+        with patch("app.services.deployment_service.memory_service.recall_memories", new=AsyncMock(return_value=mocked_empty_recall)):
+            dep_resp = self.client.post(
+                "/api/deployments/analyze",
+                json={
+                    "service": "billing-service",
+                    "version": "billing-v2.0",
+                    "changes": ["Enable invoice batching"],
+                    "memory_enabled": True,
+                    "save_record": True,
+                },
+            )
+        self.assertEqual(dep_resp.status_code, 200)
+        dep_id = dep_resp.json()["deployment_id"]
+
+        out_resp = self.client.post(
+            f"/api/deployments/{dep_id}/outcome",
+            json={"outcome": "clean"},
+        )
+        self.assertEqual(out_resp.status_code, 200)
+        self.assertEqual(out_resp.json()["outcome"], "clean")
+
+        dash_resp = self.client.get("/api/dashboard")
+        self.assertEqual(dash_resp.status_code, 200)
+        services = [item["service"] for item in dash_resp.json()["service_health"]]
+        self.assertIn("billing-service", services)
+
+        db = SessionLocal()
+        try:
+            db.query(DeploymentRecord).filter_by(deployment_id=dep_id).delete()
+            db.commit()
+        finally:
+            db.close()
+
 
 if __name__ == "__main__":
     unittest.main()

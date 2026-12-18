@@ -11,6 +11,8 @@ export const analyzeDeployment = (payload) =>
   api.post('/api/deployments/analyze', payload).then((r) => r.data);
 export const compareMemoryToggle = (payload) =>
   api.post('/api/demo/memory-toggle', payload).then((r) => r.data);
+export const updateDeploymentOutcome = (id, payload) =>
+  api.post(`/api/deployments/${id}/outcome`, payload).then((r) => r.data);
 
 export const fetchIncidents = () => api.get('/api/incidents').then((r) => r.data);
 export const fetchIncidentDetail = (id) => api.get(`/api/incidents/${id}`).then((r) => r.data);

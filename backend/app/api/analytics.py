@@ -21,7 +21,12 @@ def get_dashboard(db: Session = Depends(get_db)):
     verified_incidents = [i for i in incidents if i.verified]
     retained_incidents = [i for i in incidents if i.retained_in_memory]
 
-    services = ["payment-service", "auth-service", "order-service"]
+    default_services = ["payment-service", "auth-service", "order-service"]
+    extra_services = sorted(
+        {i.service for i in incidents if i.service} | {d.service for d in deployments if d.service}
+        - set(default_services)
+    )
+    services = [*default_services, *extra_services]
     service_health = []
     for svc in services:
         svc_inc = [i for i in incidents if i.service == svc]

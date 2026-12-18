@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from app.core.config import (
     DEFAULT_MODEL,
+    FAST_MODEL,
     GEMINI_API_KEY,
     GEMINI_BASE_URL,
     GEMINI_MODEL,
@@ -63,12 +64,22 @@ def _is_gemini_configured() -> bool:
     return bool(GEMINI_API_KEY and GEMINI_API_KEY != "your_gemini_api_key")
 
 
+def _strip_code_fences(raw: str) -> str:
+    """Remove optional markdown code fences around JSON responses."""
+    cleaned = raw.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+    return cleaned.strip()
+
+
 async def _call_groq_validated(
     system_prompt: str,
     user_payload: dict[str, Any],
     schema_cls: type[BaseModel],
+    model: str = DEFAULT_MODEL,
 ) -> BaseModel | None:
-    """Invoke Groq openai/gpt-oss-120b with bounded retries, tool-call guard, and Pydantic validation."""
+    """Invoke Groq with bounded retries, tool-call guard, and Pydantic validation."""
     if not _is_groq_configured():
         return None
 
@@ -77,7 +88,7 @@ async def _call_groq_validated(
         for attempt in range(1, MAX_LLM_RETRIES + 1):
             try:
                 completion = await client.chat.completions.create(
-                    model=DEFAULT_MODEL,
+                    model=model,
                     messages=[
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
@@ -97,7 +108,7 @@ async def _call_groq_validated(
                     logger.warning("Groq returned empty content on attempt %d", attempt)
                     continue
 
-                parsed = json.loads(raw)
+                parsed = json.loads(_strip_code_fences(raw))
                 return schema_cls.model_validate(parsed)
             except (json.JSONDecodeError, ValidationError) as exc:
                 logger.warning("Groq JSON/schema validation failed on attempt %d: %s", attempt, exc)
@@ -149,7 +160,7 @@ async def _call_gemini_validated(
                     logger.warning("Gemini returned empty content on attempt %d", attempt)
                     continue
 
-                parsed = json.loads(raw)
+                parsed = json.loads(_strip_code_fences(raw))
                 return schema_cls.model_validate(parsed)
             except (json.JSONDecodeError, ValidationError) as exc:
                 logger.warning("Gemini JSON/schema validation failed on attempt %d: %s", attempt, exc)
@@ -163,10 +174,15 @@ async def _call_llm_validated(
     user_payload: dict[str, Any],
     schema_cls: type[BaseModel],
 ) -> tuple[BaseModel | None, str]:
-    """Try Groq first if configured, then Gemini if configured, returning (model, provider_label)."""
-    groq_res = await _call_groq_validated(system_prompt, user_payload, schema_cls)
+    """Try Groq primary, then Groq fast fallback, then Gemini, returning (model, provider_label)."""
+    groq_res = await _call_groq_validated(system_prompt, user_payload, schema_cls, model=DEFAULT_MODEL)
     if groq_res is not None:
         return groq_res, "groq"
+
+    if FAST_MODEL and FAST_MODEL != DEFAULT_MODEL:
+        groq_fast_res = await _call_groq_validated(system_prompt, user_payload, schema_cls, model=FAST_MODEL)
+        if groq_fast_res is not None:
+            return groq_fast_res, "groq-fast"
 
     gemini_res = await _call_gemini_validated(system_prompt, user_payload, schema_cls)
     if gemini_res is not None:

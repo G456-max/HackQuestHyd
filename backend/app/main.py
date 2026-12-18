@@ -17,6 +17,7 @@ async def lifespan(_: FastAPI):
         seed_sqlite(load_json("incidents.json"), load_json("deployments.json"))
     except FileNotFoundError:
         pass
+    await memory_service.initialize_bank()
     yield
     await memory_service.close()
 
