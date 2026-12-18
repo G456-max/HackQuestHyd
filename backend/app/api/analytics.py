@@ -23,7 +23,7 @@ def get_dashboard(db: Session = Depends(get_db)):
 
     default_services = ["payment-service", "auth-service", "order-service"]
     extra_services = sorted(
-        {i.service for i in incidents if i.service} | {d.service for d in deployments if d.service}
+        ({i.service for i in incidents if i.service} | {d.service for d in deployments if d.service})
         - set(default_services)
     )
     services = [*default_services, *extra_services]

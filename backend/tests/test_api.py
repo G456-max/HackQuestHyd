@@ -520,6 +520,7 @@ class TestFastAPIEndpoints(unittest.TestCase):
         self.assertEqual(dash_resp.status_code, 200)
         services = [item["service"] for item in dash_resp.json()["service_health"]]
         self.assertIn("billing-service", services)
+        self.assertEqual(len(services), len(set(services)))
 
         db = SessionLocal()
         try:
