@@ -1,4 +1,4 @@
-"""Resilient asynchronous Hindsight Cloud memory wrapper for SentinelGuard AI."""
+"""Resilient asynchronous Hindsight Cloud memory wrapper for DeployMemory AI."""
 
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ class MemoryService:
             self._client = None
 
     async def initialize_bank(self) -> dict[str, Any]:
-        """Idempotently ensure the SentinelGuard organizational memory bank exists."""
+        """Idempotently ensure the DeployMemory organizational memory bank exists."""
         client = self._get_client()
         if client is None:
             return {
@@ -64,7 +64,7 @@ class MemoryService:
             response = await asyncio.wait_for(
                 client.acreate_bank(
                     bank_id=self.bank_id,
-                    name="SentinelGuard Organizational Memory",
+                    name="DeployMemory Organizational Memory",
                     mission=(
                         "Store verified production incident post-mortems, deployment outcomes, "
                         "successful fixes, and failed fixes to prevent recurring outages."

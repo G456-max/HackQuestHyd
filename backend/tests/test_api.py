@@ -1,4 +1,4 @@
-"""Automated unit and API tests for SentinelGuard AI backend."""
+"""Automated unit and API tests for DeployMemory AI backend."""
 
 from __future__ import annotations
 

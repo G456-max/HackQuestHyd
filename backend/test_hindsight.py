@@ -16,7 +16,7 @@ async def main() -> int:
 
     if not HINDSIGHT_API_KEY or HINDSIGHT_API_KEY == "your_hindsight_api_key":
         print("\n[ACTION NEEDED] Please set HINDSIGHT_API_KEY in backend/.env and re-run:")
-        print("  SentinelGuard-AI\\backend\\venv\\Scripts\\python.exe SentinelGuard-AI\\backend\\test_hindsight.py")
+        print("  backend\\venv\\Scripts\\python.exe backend\\test_hindsight.py")
         return 1
 
     service = MemoryService()

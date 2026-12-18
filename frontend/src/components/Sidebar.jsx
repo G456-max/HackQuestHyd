@@ -23,7 +23,7 @@ export default function Sidebar() {
             <ShieldCheck className="w-6 h-6" />
           </div>
           <div>
-            <h1 className="font-bold text-base tracking-tight text-white">SentinelGuard AI</h1>
+            <h1 className="font-bold text-base tracking-tight text-white">DeployMemory AI</h1>
             <p className="text-[11px] text-slate-400">Memory-Powered SRE</p>
           </div>
         </div>

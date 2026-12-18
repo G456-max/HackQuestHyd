@@ -38,7 +38,7 @@ export default function Overview() {
   }
 
   if (!data) {
-    return <div className="text-sm text-slate-400">Loading SentinelGuard command view...</div>;
+    return <div className="text-sm text-slate-400">Loading DeployMemory command view...</div>;
   }
 
   const { metrics, service_health, deployment_risk_breakdown, recent_deployments, recent_incidents } = data;
@@ -47,7 +47,7 @@ export default function Overview() {
     <div className="space-y-6">
       <div className="flex items-start justify-between flex-wrap gap-4">
         <div>
-          <h2 className="text-xl font-bold text-white">SentinelGuard Intelligence Loop</h2>
+          <h2 className="text-xl font-bold text-white">DeployMemory Intelligence Loop</h2>
           <p className="text-sm text-slate-400 mt-1">
             Predict deployment risks, investigate incidents with historical evidence, and retain verified outcomes.
           </p>

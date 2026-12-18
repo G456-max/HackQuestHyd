@@ -1,4 +1,4 @@
-"""SQLAlchemy database engine and session management for SentinelGuard AI."""
+"""SQLAlchemy database engine and session management for DeployMemory AI."""
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import declarative_base, sessionmaker

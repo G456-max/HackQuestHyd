@@ -1,4 +1,4 @@
-"""FastAPI application entrypoint for SentinelGuard AI."""
+"""FastAPI application entrypoint for DeployMemory AI."""
 
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
@@ -23,7 +23,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(
-    title="SentinelGuard AI API",
+    title="DeployMemory AI API",
     description="Autonomous Incident Intelligence & Deployment Prevention Agent powered by Hindsight and Groq.",
     version="0.1.0",
     lifespan=lifespan,
@@ -50,4 +50,4 @@ app.include_router(memory.router)
 
 @app.get("/health")
 def health_check():
-    return {"status": "ok", "service": "SentinelGuard AI"}
+    return {"status": "ok", "service": "DeployMemory AI"}

@@ -1,4 +1,4 @@
-# What We Have Built — SentinelGuard AI
+# What We Have Built — DeployMemory AI
 
 > [!CAUTION]
 > **API KEYS HAVE NOT BEEN ADDED YET (ACTION REQUIRED TO RUN LIVE)**
@@ -15,7 +15,7 @@
 
 ## Project Summary
 
-**SentinelGuard AI** is an **Autonomous Incident Intelligence & Deployment Prevention Agent** built for **HackWithHyderabad 4.0 (Engineering & DevOps)**. It unifies pre-deployment risk prediction, incident triage, and organizational learning in one closed loop powered by **Hindsight** (`acreate_bank`, `aretain`, `arecall`, `areflect`), **Groq (`openai/gpt-oss-120b`)**, **FastAPI**, **SQLite**, and **React + Tailwind CSS**.
+**DeployMemory AI** is an **Autonomous Incident Intelligence & Deployment Prevention Agent** built for **HackWithHyderabad 4.0 (Engineering & DevOps)**. It unifies pre-deployment risk prediction, incident triage, and organizational learning in one closed loop powered by **Hindsight** (`acreate_bank`, `aretain`, `arecall`, `areflect`), **Google Gemini (`gemini-2.5-flash`)** (with optional Groq fallback), **FastAPI**, **SQLite**, and **React + Tailwind CSS**.
 
 ---
 

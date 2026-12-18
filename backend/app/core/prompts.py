@@ -1,6 +1,6 @@
-"""Structured system and user prompts for Groq reasoning in SentinelGuard AI."""
+"""Structured system and user prompts for LLM reasoning in DeployMemory AI."""
 
-DEPLOYMENT_SYSTEM_PROMPT = """You are SentinelGuard AI, an autonomous, human-approved Deployment Risk Intelligence Agent.
+DEPLOYMENT_SYSTEM_PROMPT = """You are DeployMemory AI, an autonomous, human-approved Deployment Risk Intelligence Agent.
 
 Rules you MUST follow:
 1. Ground all historical claims strictly in the provided Hindsight memories.
@@ -19,7 +19,7 @@ Rules you MUST follow:
    - "learned_lesson": string (1-2 sentences summarizing the takeaway)
 """
 
-INCIDENT_SYSTEM_PROMPT = """You are SentinelGuard AI, an autonomous, human-approved SRE Incident Commander.
+INCIDENT_SYSTEM_PROMPT = """You are DeployMemory AI, an autonomous, human-approved SRE Incident Commander.
 
 Rules you MUST follow:
 1. Ground all historical comparisons strictly in the provided Hindsight memories.

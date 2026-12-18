@@ -1,8 +1,8 @@
-# SentinelGuard AI
+# DeployMemory AI
 
 > *Your engineering team's memory. Your next outage's prevention.*
 
-**SentinelGuard AI** is a memory-powered **Incident Intelligence & Deployment Prevention Agent** built for **HackWithHyderabad 4.0 (Engineering & DevOps)**. It connects deployment history with incident history using **Hindsight Cloud** (`acreate_bank`, `aretain`, `arecall`, `areflect`), **Groq (`openai/gpt-oss-120b`)**, **FastAPI**, **SQLite**, and **React + Tailwind CSS**.
+**DeployMemory AI** is a memory-powered **Incident Intelligence & Deployment Prevention Agent** built for **HackWithHyderabad 4.0 (Engineering & DevOps)**. It connects deployment history with incident history using **Hindsight Cloud** (`acreate_bank`, `aretain`, `arecall`, `areflect`), **Google Gemini (`gemini-2.5-flash`)** (with optional Groq fallback), **FastAPI**, **SQLite**, and **React + Tailwind CSS**.
 
 ---
 
@@ -16,7 +16,7 @@
 
 ## Hindsight Integration & Memory Schema
 
-- **Bank:** Single organizational bank `sentinelguard-demo` (`SentinelGuard Organizational Memory`) initialized idempotently via `acreate_bank()`.
+- **Bank:** Single organizational bank `sentinelguard-demo` (`DeployMemory Organizational Memory`) initialized idempotently via `acreate_bank()`.
 - **Service Metadata & Tags:** `payment-service`, `auth-service`, `order-service`, `global-infra`, plus `outcome:success` / `outcome:failed_fix`.
 - **Compressed Post-Mortem Format (`aretain`):** Never dumps raw multi-hundred-line stack traces; stores verified 8-field lessons (`Incident ID`, `Service`, `Symptom`, `Root Cause`, `Deployment`, `Resolution`, `Outcome`, `Verification`). Unverified investigations stay in SQLite as hypotheses and are **not** retained as confirmed fixes.
 - **Resilience & Page-3 Error Handling:**
@@ -37,24 +37,24 @@ Copy `backend/.env.example` to `backend/.env` and fill in:
 
 ### 2. Verify Hindsight Connection (Milestone 1)
 ```powershell
-SentinelGuard-AI\backend\venv\Scripts\python.exe SentinelGuard-AI\backend\test_hindsight.py
+backend\venv\Scripts\python.exe backend\test_hindsight.py
 ```
 
 ### 3. Seed SQLite & Hindsight Organizational Memory
 ```powershell
-SentinelGuard-AI\backend\venv\Scripts\python.exe SentinelGuard-AI\backend\app\seed\generate_data.py
+backend\venv\Scripts\python.exe backend\app\seed\generate_data.py
 ```
 *(Or click **Sync Verified Incidents to Hindsight** inside the **Memory & Insights** UI tab.)*
 
 ### 4. Start the FastAPI Backend & React Frontend
 - **Backend:**
   ```powershell
-  Set-Location SentinelGuard-AI\backend
+  Set-Location backend
   .\venv\Scripts\uvicorn.exe app.main:app --reload --port 8000
   ```
 - **Frontend:**
   ```powershell
-  Set-Location SentinelGuard-AI\frontend
+  Set-Location frontend
   npm run dev
   ```
 Open `http://127.0.0.1:5173`.
@@ -74,5 +74,5 @@ Open `http://127.0.0.1:5173`.
 
 ## Running Backend Tests
 ```powershell
-SentinelGuard-AI\backend\venv\Scripts\python.exe -m unittest SentinelGuard-AI\backend\tests\test_api.py -v
+backend\venv\Scripts\python.exe -m unittest backend\tests\test_api.py -v
 ```
