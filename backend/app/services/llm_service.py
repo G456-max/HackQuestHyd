@@ -95,7 +95,7 @@ async def _call_groq_validated(
                     ],
                     reasoning_effort=GROQ_REASONING_EFFORT,
                     temperature=0.2,
-                    max_completion_tokens=1200,
+                    max_completion_tokens=2048,
                     response_format={"type": "json_object"},
                 )
                 message = completion.choices[0].message
@@ -140,7 +140,7 @@ async def _call_gemini_validated(
             {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
         ],
         "temperature": 0.2,
-        "max_tokens": 1200,
+        "max_tokens": 2048,
         "response_format": {"type": "json_object"},
     }
 
@@ -174,7 +174,11 @@ async def _call_llm_validated(
     user_payload: dict[str, Any],
     schema_cls: type[BaseModel],
 ) -> tuple[BaseModel | None, str]:
-    """Try Groq primary, then Groq fast fallback, then Gemini, returning (model, provider_label)."""
+    """Try Google Gemini first (project primary LLM), then optional Groq fallback."""
+    gemini_res = await _call_gemini_validated(system_prompt, user_payload, schema_cls)
+    if gemini_res is not None:
+        return gemini_res, "gemini"
+
     groq_res = await _call_groq_validated(system_prompt, user_payload, schema_cls, model=DEFAULT_MODEL)
     if groq_res is not None:
         return groq_res, "groq"
@@ -183,10 +187,6 @@ async def _call_llm_validated(
         groq_fast_res = await _call_groq_validated(system_prompt, user_payload, schema_cls, model=FAST_MODEL)
         if groq_fast_res is not None:
             return groq_fast_res, "groq-fast"
-
-    gemini_res = await _call_gemini_validated(system_prompt, user_payload, schema_cls)
-    if gemini_res is not None:
-        return gemini_res, "gemini"
 
     return None, "rule-fallback"
 

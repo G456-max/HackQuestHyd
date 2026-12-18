@@ -60,9 +60,9 @@ def memory_stats(db: Session = Depends(get_db)):
         .all()
     )
 
-    groq_ok = bool(GROQ_API_KEY and GROQ_API_KEY != "your_groq_api_key")
     gemini_ok = bool(GEMINI_API_KEY and GEMINI_API_KEY != "your_gemini_api_key")
-    active_provider = "groq" if groq_ok else ("gemini" if gemini_ok else "rule-fallback")
+    groq_ok = bool(GROQ_API_KEY and GROQ_API_KEY != "your_groq_api_key")
+    active_provider = "gemini" if gemini_ok else ("groq" if groq_ok else "rule-fallback")
 
     return {
         "bank_id": HINDSIGHT_BANK_ID,

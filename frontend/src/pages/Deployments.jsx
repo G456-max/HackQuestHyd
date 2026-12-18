@@ -171,7 +171,20 @@ export default function Deployments({ memoryEnabled, onUpdateInspector }) {
             <label className="block text-xs text-slate-400 mb-1">Service</label>
             <select
               value={service}
-              onChange={(e) => setService(e.target.value)}
+              onChange={(e) => {
+                const nextService = e.target.value;
+                const isPresetValue = PRESETS.some(
+                  (p) => p.version === version && p.changes === changesText,
+                );
+                setService(nextService);
+                if (isPresetValue) {
+                  const matched = PRESETS.find((p) => p.service === nextService);
+                  if (matched) {
+                    setVersion(matched.version);
+                    setChangesText(matched.changes);
+                  }
+                }
+              }}
               className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
             >
               <option value="payment-service">payment-service</option>

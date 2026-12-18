@@ -4,10 +4,10 @@ export default function Navbar({ memoryStats, memoryEnabled, onToggleMemory }) {
   const hindsightOk = memoryStats?.hindsight_configured;
   const groqOk = memoryStats?.groq_configured;
   const geminiOk = memoryStats?.gemini_configured;
-  const llmLabel = groqOk
-    ? `Groq: ${memoryStats?.groq_model || 'openai/gpt-oss-120b'}`
-    : geminiOk
-      ? `Gemini: ${memoryStats?.gemini_model || 'gemini-2.5-flash'}`
+  const llmLabel = geminiOk
+    ? `Gemini: ${memoryStats?.gemini_model || 'gemini-2.5-flash'}`
+    : groqOk
+      ? `Groq: ${memoryStats?.groq_model || 'openai/gpt-oss-120b'}`
       : 'LLM: Fallback Mode';
   const llmActive = groqOk || geminiOk;
 
